@@ -5852,7 +5852,8 @@
               "La grossesse."
             ],
             "correct_option_ids": [
-              1
+              0,
+              3
             ],
             "explanation": "",
             "reviewed": false
