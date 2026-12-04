@@ -68,8 +68,8 @@ La commande /reports reste disponible pour récupérer le fichier complet.
 
 === ABONNEMENT OBLIGATOIRE À LA CHAÎNE ===
 Tant que l'utilisateur n'a pas rejoint REQUIRED_CHANNEL, le bot ne répond
-qu'avec un message en arabe l'invitant à suivre la chaîne (boutons « 📢
-الانضمام إلى القناة » et « ✅ تحققت من الانضمام »). Les admins sont exemptés.
+qu'avec un message en français l'invitant à suivre la chaîne (boutons « 📢
+Rejoindre la chaîne » et « ✅ J'ai rejoint la chaîne »). Les admins sont exemptés.
 Le bot doit être administrateur de la chaîne pour pouvoir vérifier les membres.
 
 === ROBUSTESSE / CHARGE (300+ utilisateurs) ===
@@ -97,6 +97,8 @@ import os
 import random
 import re
 import time
+import traceback
+import unicodedata
 import uuid
 
 from telegram import (
@@ -141,6 +143,17 @@ BTN_BACK = "⬅️ Retour"
 BTN_HOME = "🏠 Retour à l'accueil"
 BTN_EXAM = "📝 Examen HTML"
 LETTERS = ["A", "B", "C", "D", "E"]
+
+# ============ RECHERCHE DANS UNE UNITÉ (module) ============
+# Le bouton apparaît en haut de la liste des leçons d'une unité ; la recherche
+# ne porte que sur cette unité (pas sur les 5601 questions) pour rester
+# instantanée et pour ne pas mélanger les modules.
+BTN_SEARCH = "🔎 Rechercher dans le module"
+BTN_SEARCH_CANCEL = "❌ Annuler la recherche"
+SRCH_PREFIX = "sr:"              # sr:p:<page> | sr:o:<index> | sr:x
+SEARCH_PAGE_SIZE = 5             # résultats par page (1 message = 5 boutons)
+SEARCH_MAX_RESULTS = 100         # au-delà, on s'arrête (protection mémoire/temps)
+SEARCH_MIN_CHARS = 2             # 1 lettre renverrait presque tout
 
 EXAM_TOTAL_POINTS = 20   # note finale de l'examen HTML généré
 
@@ -209,10 +222,10 @@ CHANNEL_URL = os.environ.get("CHANNEL_URL", "")   # optionnel : lien d'invitatio
 SUB_CHECK_CB = "chk:sub"
 SUB_CACHE_TTL_SECONDS = 600      # un abonné vérifié n'est pas re-vérifié pendant 10 min
 JOIN_MESSAGE = (
-    "👋 مرحبًا!\n\n"
-    "يرجى متابعة قناة البوت لتصلك آخر التحديثات والأسئلة الجديدة، "
-    "ثم يمكنك استخدام البوت.\n\n"
-    "بعد الانضمام إلى القناة اضغط على «✅ تحققت من الانضمام»."
+    "👋 Bonjour !\n\n"
+    "Rejoins la chaîne du bot pour recevoir les dernières mises à jour et les "
+    "nouvelles questions, puis tu pourras utiliser le bot.\n\n"
+    "Après avoir rejoint la chaîne, appuie sur « ✅ J'ai rejoint la chaîne »."
 )
 
 # ============ CONFIGURATION CHARGE / ROBUSTESSE ============
@@ -601,6 +614,135 @@ def collect_module_questions(module: str) -> list[dict]:
     return result
 
 
+# ============ RECHERCHE DANS UNE UNITÉ (module) ============
+# Coût mesuré sur les données réelles : la construction de l'index d'une unité
+# prend ~170 ms (1175 questions, dans un thread séparé), puis chaque recherche
+# coûte moins d'1 ms — à comparer aux 100–400 ms d'un simple appel Telegram.
+# L'index de TOUTES les unités (5601 questions) pèse 2,26 Mo.
+
+_ARABIC_NORMALIZE = str.maketrans({
+    "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا",
+    "ى": "ي", "ئ": "ي", "ؤ": "و", "ة": "ه",
+})
+
+# Cache de l'index de recherche, par unité (construit à la demande).
+_search_index: dict[str, list[tuple[tuple, int, str]]] = {}
+
+
+def normalize_for_search(text: str) -> str:
+    """Minuscules, sans accents ni diacritiques, sans ponctuation : permet de
+    trouver « hypoglycemie » en cherchant « hypoglycémie », et l'inverse."""
+    text = unicodedata.normalize("NFD", (text or "").casefold().translate(_ARABIC_NORMALIZE))
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    text = re.sub(r"[^\w\s]+", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+async def search_in_module(module: str, query: str) -> list[tuple[tuple, int]]:
+    """Cherche `query` dans les questions ET les options d'une unité.
+
+    Renvoie [(chemin_dans_l_arbre, index_dans_la_feuille), ...] dans l'ordre de
+    l'arbre, au maximum SEARCH_MAX_RESULTS.
+
+    L'index normalisé est construit au premier recherche de chaque unité, dans
+    un thread séparé (asyncio.to_thread) : la normalisation des accents coûte
+    ~170 ms sur la plus grosse unité, et bloquer la boucle d'événements
+    ralentirait TOUS les autres utilisateurs pendant ce temps. Ensuite la
+    recherche elle-même prend moins d'1 ms."""
+    needle = normalize_for_search(query)
+    if len(needle) < SEARCH_MIN_CHARS:
+        return []
+
+    entries = _search_index.get(module)
+    if entries is None:
+        entries = await asyncio.to_thread(_build_search_index, module)
+
+    results: list[tuple[tuple, int]] = []
+    for path, idx, haystack in entries:
+        if needle in haystack:
+            results.append((path, idx))
+            if len(results) >= SEARCH_MAX_RESULTS:
+                break
+    return results
+
+
+def _build_search_index(module: str) -> list[tuple[tuple, int, str]]:
+    """Prépare (une seule fois par unité) le texte normalisé de chaque
+    question + ses options. L'index est jeté à chaque rechargement des
+    données (voir maybe_reload_qcm_data) pour rester à jour après une
+    correction faite depuis Telegram."""
+    entries: list[tuple[tuple, int, str]] = []
+
+    def walk(node, path: tuple):
+        if isinstance(node, list):
+            for idx, q in enumerate(node):
+                if not isinstance(q, dict) or not is_valid_question(q):
+                    continue
+                haystack = normalize_for_search(
+                    (q.get("question") or "") + " " + " ".join(q.get("options") or [])
+                )
+                entries.append((path, idx, haystack))
+        elif isinstance(node, dict):
+            for key, child in node.items():
+                walk(child, path + (key,))
+
+    walk(QCM_DATA.get(module) or {}, ())
+    _search_index[module] = entries
+    return entries
+
+
+def _question_at(module: str, path: tuple, index: int) -> dict | None:
+    """Retrouve une question par (chemin, index) — None si les données ont
+    changé entre-temps (rechargement depuis GitHub)."""
+    node = get_node(QCM_DATA.get(module) or {}, list(path))
+    if isinstance(node, list) and 0 <= index < len(node):
+        q = node[index]
+        if isinstance(q, dict):
+            return q
+    return None
+
+
+def _short_lesson(path: tuple) -> str:
+    """Dernier niveau du chemin (« 2026 », « généralités »…) pour situer la
+    question dans la liste des résultats."""
+    return str(path[-1]) if path else ""
+
+
+def build_search_results(module: str, query: str, results: list, page: int):
+    """Message + clavier d'une page de résultats (5 par page, 1 seul message)."""
+    total = len(results)
+    truncated = total >= SEARCH_MAX_RESULTS
+    total_label = f"{total}+" if truncated else str(total)
+    pages = max(1, (total + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
+    page = max(0, min(page, pages - 1))
+    start = page * SEARCH_PAGE_SIZE
+    chunk = results[start:start + SEARCH_PAGE_SIZE]
+
+    header = f"🔎 « {_esc(query, 60)} » — {total_label} résultat(s) dans le module {_esc(module)}\n"
+    if truncated:
+        header += f"ℹ️ Seuls les {SEARCH_MAX_RESULTS} premiers résultats sont affichés — affine ta recherche.\n"
+    header += f"📄 {start + 1}–{start + len(chunk)} sur {total_label}"
+
+    rows = []
+    for offset, (path, idx) in enumerate(chunk):
+        q = _question_at(module, path, idx)
+        label = (q.get("question") if q else "") or "(question supprimée)"
+        lesson = _short_lesson(path)
+        text = f"{start + offset + 1}. {lesson} — {label}" if lesson else f"{start + offset + 1}. {label}"
+        rows.append([InlineKeyboardButton(text[:60], callback_data=f"{SRCH_PREFIX}o:{start + offset}")])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️", callback_data=f"{SRCH_PREFIX}p:{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page + 1}/{pages}", callback_data=f"{SRCH_PREFIX}p:{page}"))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("➡️", callback_data=f"{SRCH_PREFIX}p:{page + 1}"))
+    rows.append(nav)
+    rows.append([InlineKeyboardButton("❌ Fermer", callback_data=f"{SRCH_PREFIX}x")])
+
+    return header, InlineKeyboardMarkup(rows)
+
+
 def build_exam_html(module: str, questions: list[dict]) -> str:
     """Construit un examen HTML autonome (correction en JavaScript, dans le
     navigateur, aucun serveur requis) à partir d'une liste de questions déjà
@@ -708,12 +850,11 @@ def format_report_message(record: dict) -> str:
     correct_texts = record.get("correct_options") or []
 
     lines = [
-        "🚩 إبلاغ جديد عن سؤال",
-        "Nouveau signalement de question",
+        "🚩 Nouveau signalement de question",
         "",
-        f"النوع / Type : {_esc(record.get('report_type_label') or record.get('report_type'))}",
-        f"المستخدم / Par : {_esc(record.get('username') or '?')} (ID: {_esc(record.get('user_id') or '?')})",
-        f"التاريخ / Date : {_esc(record.get('date'))}",
+        f"Type : {_esc(record.get('report_type_label') or record.get('report_type'))}",
+        f"Utilisateur : {_esc(record.get('username') or '?')} (ID: {_esc(record.get('user_id') or '?')})",
+        f"Date : {_esc(record.get('date'))}",
     ]
     if record.get("module"):
         lines.append(f"📚 Module : {_esc(record['module'])}")
@@ -725,8 +866,7 @@ def format_report_message(record: dict) -> str:
 
     lines += [
         "",
-        "📋 <b>السؤال مع الخيارات — اضغط على الكتلة للنسخ</b>",
-        "Question + options (appuie dessus pour copier) :",
+        "📋 <b>Question + options — appuie sur le bloc pour copier</b>",
         f"<pre>{build_copy_block(record)}</pre>",
     ]
 
@@ -1055,6 +1195,16 @@ async def _edit_markup(query, markup, label):
         await call_with_retry(
             lambda: query.edit_message_reply_markup(reply_markup=markup), label=label
         )
+    except Exception:
+        pass
+
+
+async def _answer_query(query, *args, **kwargs):
+    """Répond à un callback sans jamais faire échouer le handler : Telegram
+    refuse une réponse trop tardive (« Query is too old »), ce qui ne doit pas
+    empêcher d'afficher le résultat demandé."""
+    try:
+        await query.answer(*args, **kwargs)
     except Exception:
         pass
 
@@ -1693,8 +1843,8 @@ async def send_join_prompt(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
     rows = []
     url = _channel_url()
     if url:
-        rows.append([InlineKeyboardButton("📢 الانضمام إلى القناة", url=url)])
-    rows.append([InlineKeyboardButton("✅ تحققت من الانضمام", callback_data=SUB_CHECK_CB)])
+        rows.append([InlineKeyboardButton("📢 Rejoindre la chaîne", url=url)])
+    rows.append([InlineKeyboardButton("✅ J'ai rejoint la chaîne", callback_data=SUB_CHECK_CB)])
     await call_with_retry(
         lambda: context.bot.send_message(chat_id, JOIN_MESSAGE, reply_markup=InlineKeyboardMarkup(rows)),
         label="send_message(invite abonnement)",
@@ -1719,7 +1869,7 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if query:
         try:
-            await query.answer("📢 يرجى الانضمام إلى القناة أولًا", show_alert=True)
+            await query.answer("📢 Rejoins d'abord la chaîne.", show_alert=True)
         except Exception:
             pass
     await send_join_prompt(chat.id, context)
@@ -1727,34 +1877,50 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_sub_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Bouton « ✅ تحققت من الانضمام »."""
+    """Bouton « ✅ J'ai rejoint la chaîne »."""
     query = update.callback_query
     user = update.effective_user
     _sub_cache.pop(user.id, None)   # force une vérification fraîche
     if await is_subscribed(context.bot, user.id):
-        await query.answer("✅ شكرًا لانضمامك!")
+        await query.answer("✅ Merci d'avoir rejoint la chaîne !")
         try:
-            await query.edit_message_text("✅ تم التحقق من انضمامك. يمكنك الآن استخدام البوت.")
+            await query.edit_message_text("✅ Abonnement vérifié. Tu peux maintenant utiliser le bot.")
         except BadRequest:
             pass
         await show_modules(query.message.chat_id, context)
     else:
-        await query.answer("❌ لم يتم العثور على اشتراكك بعد. انضم إلى القناة ثم أعد المحاولة.", show_alert=True)
+        await query.answer("❌ Abonnement introuvable. Rejoins la chaîne puis réessaie.", show_alert=True)
 
 
 # ============ CONSTRUCTION DES CLAVIERS (Reply Keyboard) ============
 
-def build_keys_keyboard(keys: list[str], with_back: bool, is_root: bool = False) -> ReplyKeyboardMarkup:
+def build_keys_keyboard(keys: list[str], with_back: bool, is_root: bool = False,
+                        with_search: bool = False) -> ReplyKeyboardMarkup:
     """Clavier générique pour un niveau de l'arbre. is_root ajoute le bouton
     « 📝 Examen HTML » (uniquement pertinent à la racine, sur la liste des
-    modules)."""
-    buttons = [[KeyboardButton(k)] for k in keys]
+    modules). with_search place « 🔎 Rechercher dans le module » tout en haut :
+    la recherche porte sur l'unité entière, donc elle reste utile à tous les
+    niveaux d'un module."""
+    buttons = []
+    if with_search:
+        buttons.append([KeyboardButton(BTN_SEARCH)])
+    buttons.extend([KeyboardButton(k)] for k in keys)
     if is_root:
         buttons.append([KeyboardButton(BTN_EXAM)])
     if with_back:
         buttons.append([KeyboardButton(BTN_BACK)])
     buttons.append([KeyboardButton(BTN_HOME)])
     return ReplyKeyboardMarkup(buttons, resize_keyboard=True)
+
+
+def build_search_keyboard() -> ReplyKeyboardMarkup:
+    """Clavier affiché pendant la saisie d'une recherche : uniquement de quoi
+    annuler ou revenir à l'accueil (on remplace la liste des leçons pour éviter
+    de confondre un nom de leçon avec la requête)."""
+    return ReplyKeyboardMarkup(
+        [[KeyboardButton(BTN_SEARCH_CANCEL)], [KeyboardButton(BTN_HOME)]],
+        resize_keyboard=True,
+    )
 
 
 def build_quiz_keyboard() -> ReplyKeyboardMarkup:
@@ -1782,6 +1948,7 @@ def maybe_reload_qcm_data():
     if now - _last_qcm_reload_ts >= QCM_RELOAD_THROTTLE_SECONDS:
         QCM_DATA = load_qcm_data()
         _last_qcm_reload_ts = now
+        _search_index.clear()   # les questions ont pu changer : index obsolète
 
 
 def abandon_quiz_if_any(context: ContextTypes.DEFAULT_TYPE):
@@ -1790,7 +1957,7 @@ def abandon_quiz_if_any(context: ContextTypes.DEFAULT_TYPE):
     chat_data = context.chat_data
     for key in (
         "module", "path", "quiz_questions", "quiz_label",
-        "exam_module", "exam_available",
+        "exam_module", "exam_available", "search",
     ):
         chat_data.pop(key, None)
 
@@ -1801,6 +1968,7 @@ async def show_modules(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
     context.chat_data["menu_level"] = "browsing"
     context.chat_data["module"] = None
     context.chat_data["path"] = []
+    context.chat_data.pop("search", None)
 
     if not QCM_DATA:
         await call_with_retry(
@@ -1838,7 +2006,8 @@ async def show_node(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
     breadcrumb = " → ".join([module] + path)
     await call_with_retry(
         lambda: context.bot.send_message(
-            chat_id, f"📂 {breadcrumb}", reply_markup=build_keys_keyboard(keys, with_back=True)
+            chat_id, f"📂 {breadcrumb}",
+            reply_markup=build_keys_keyboard(keys, with_back=True, with_search=True),
         ),
         label="send_message(node)",
     )
@@ -1889,6 +2058,74 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     level = context.chat_data.get("menu_level", "browsing")
+
+    # --- Recherche dans l'unité courante ---
+    if text == BTN_SEARCH:
+        module = context.chat_data.get("module")
+        if not module:
+            await show_modules(chat_id, context)
+            return
+        context.chat_data["menu_level"] = "search"
+        await call_with_retry(
+            lambda: context.bot.send_message(
+                chat_id,
+                f"🔎 Recherche dans le module « {module} »\n\n"
+                "Tape un mot du texte de la question ou des options (ex. : traitement, cirrhose).\n"
+                "ℹ️ 2 caractères minimum. 5 résultats par page.",
+                reply_markup=build_search_keyboard(),
+            ),
+            label="send_message(invite recherche)",
+        )
+        return
+
+    if level == "search":
+        module = context.chat_data.get("module")
+        if not module:
+            await show_modules(chat_id, context)
+            return
+        if text == BTN_SEARCH_CANCEL:
+            context.chat_data["menu_level"] = "browsing"
+            await show_node(chat_id, context)
+            return
+        if len(normalize_for_search(text)) < SEARCH_MIN_CHARS:
+            await call_with_retry(
+                lambda: context.bot.send_message(
+                    chat_id,
+                    f"⚠️ Tape au moins 2 caractères pour chercher (ou « {BTN_SEARCH_CANCEL} »).",
+                    reply_markup=build_search_keyboard(),
+                ),
+                label="send_message(recherche trop courte)",
+            )
+            return
+
+        results = await search_in_module(module, text)
+        context.chat_data["menu_level"] = "browsing"
+
+        if not results:
+            await call_with_retry(
+                lambda: context.bot.send_message(
+                    chat_id, f"🔎 Aucun résultat pour « {text} » dans le module « {module} ».",
+                ),
+                label="send_message(recherche vide)",
+            )
+            await show_node(chat_id, context)
+            return
+
+        # Résultats gardés en mémoire pour la session : les boutons de
+        # pagination ne transportent qu'un numéro, jamais le texte (limite de
+        # 64 octets par callback_data).
+        context.chat_data["search"] = {
+            "query": text, "module": module, "results": results,
+        }
+        header, markup = build_search_results(module, text, results, 0)
+        await call_with_retry(
+            lambda: context.bot.send_message(
+                chat_id, header, parse_mode="HTML", reply_markup=markup,
+            ),
+            label="send_message(resultats recherche)",
+        )
+        await show_node(chat_id, context)
+        return
 
     if text == BTN_BACK:
         if level == "exam_module":
@@ -2157,6 +2394,85 @@ async def send_all_questions(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def handle_search_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Boutons de la liste de résultats : pagination, ouverture, fermeture.
+
+    Les résultats sont stockés dans chat_data (voir handle_text) : le
+    callback_data ne contient qu'un numéro, ce qui reste bien sous la limite
+    de 64 octets imposée par Telegram."""
+    query = update.callback_query
+    data = query.data[len(SRCH_PREFIX):]
+    state = context.chat_data.get("search")
+
+    if not state:
+        await _answer_query(query, "Recherche expirée — relance une recherche.", show_alert=True)
+        return
+
+    module = state["module"]
+    results = state["results"]
+    action, _, arg = data.partition(":")
+
+    if action == "x":
+        await _answer_query(query)
+        try:
+            await query.delete_message()
+        except Exception:
+            pass
+        return
+
+    if action == "p":
+        page = int(arg) if arg.isdigit() else 0
+        header, markup = build_search_results(module, state["query"], results, page)
+        try:
+            await query.edit_message_text(header, reply_markup=markup, parse_mode="HTML")
+        except Exception:
+            pass
+        await _answer_query(query)
+        return
+
+    if action == "o":
+        idx = int(arg) if arg.isdigit() else -1
+        if not 0 <= idx < len(results):
+            await _answer_query(query, "Ce résultat n'est plus disponible — relance la recherche.", show_alert=True)
+            return
+        path, index = results[idx]
+        q = _question_at(module, path, index)
+        if q is None or not is_valid_question(q):
+            await _answer_query(
+                query, "Cette question est invalide dans les données — relance la recherche.", show_alert=True
+            )
+            return
+
+        await _answer_query(query)
+        chat_id = query.message.chat_id
+        text_q = build_question_message(idx, len(results), q)
+        if len(text_q) > TG_MESSAGE_MAX:
+            q_sans_explication = dict(q)
+            q_sans_explication.pop("explanation", None)
+            text_q = build_question_message(idx, len(results), q_sans_explication)
+
+        token = register_question_context(
+            chat_id, q, set(q["correct_option_ids"]),
+            module=module,
+            path=list(path),
+            quiz_label=" / ".join([module, *map(str, path)]),
+        )
+        markup = build_question_button_markup(token)
+        sent = await call_with_retry(
+            lambda: context.bot.send_message(
+                chat_id, text_q, parse_mode="HTML", reply_markup=markup,
+            ),
+            label="send_message(resultat recherche)",
+        )
+        info = question_context.get(token)
+        if info is not None:
+            info["message_id"] = sent.message_id
+            info["base_text"] = text_q
+        return
+
+    await _answer_query(query)
+
+
 async def periodic_question_context_cleanup(context: ContextTypes.DEFAULT_TYPE):
     """Job récurrent : purge les entrées question_context expirées pour éviter
     une fuite mémoire quand le bot tourne longtemps avec beaucoup d'utilisateurs,
@@ -2167,6 +2483,48 @@ async def periodic_question_context_cleanup(context: ContextTypes.DEFAULT_TYPE):
         _sub_cache.pop(uid, None)
     if _users_dirty:
         _save_users()
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Envoie la traceback aux admins.
+
+    Sur Render (ou tout hébergeur sans accès facile aux logs), une exception
+    dans un handler ne laisse AUCUNE trace visible : l'utilisateur ne reçoit
+    rien et Telegram ne signale rien (le webhook a bien répondu 200). Ce
+    handler transforme donc chaque erreur en message privé lisible.
+    """
+    err = context.error
+    logger.error("Exception pendant le traitement d'un update", exc_info=err)
+
+    details = "".join(
+        traceback.format_exception(type(err), err, err.__traceback__)
+    ) if err else "inconnue"
+    # On garde la fin (l'erreur elle-même) et on borne la taille.
+    details = details.strip()[-1200:]
+
+    origin = ""
+    if isinstance(update, Update):
+        u = update.effective_user
+        if u:
+            origin = f"👤 {u.full_name} (ID: {u.id})\n"
+        if update.message and update.message.text:
+            origin += f"✉️ {update.message.text[:80]}\n"
+        elif update.callback_query:
+            origin += f"🔘 {update.callback_query.data}\n"
+
+    text = (
+        "⚠️ <b>Erreur dans le bot</b>\n\n"
+        f"{html.escape(origin)}"
+        f"<pre>{html.escape(details)}</pre>"
+    )
+
+    for admin_id in ADMIN_USER_IDS:
+        try:
+            await context.bot.send_message(
+                admin_id, text, parse_mode="HTML", disable_web_page_preview=True
+            )
+        except Exception:
+            logger.warning("Impossible d'envoyer l'erreur à l'admin %s", admin_id)
 
 
 def build_application() -> Application:
@@ -2213,6 +2571,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler(["annuler", "cancel"], cmd_cancel))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
 
+    app.add_handler(CallbackQueryHandler(handle_search_callback, pattern=rf"^{SRCH_PREFIX}"))
     app.add_handler(CallbackQueryHandler(handle_sub_check, pattern=rf"^{SUB_CHECK_CB}$"))
     app.add_handler(CallbackQueryHandler(handle_report_button, pattern=rf"^{REPORT_CALLBACK_PREFIX}"))
     app.add_handler(CallbackQueryHandler(handle_report_type, pattern=rf"^{REPORT_TYPE_PREFIX}"))
@@ -2224,6 +2583,10 @@ def build_application() -> Application:
     app.add_handler(CallbackQueryHandler(handle_reply_cancel, pattern=rf"^{REPLY_CANCEL}$"))
 
     app.job_queue.run_repeating(periodic_question_context_cleanup, interval=QUESTION_CONTEXT_CLEANUP_INTERVAL, first=QUESTION_CONTEXT_CLEANUP_INTERVAL)
+
+    # Toute exception non gérée est envoyée en message privé aux admins
+    # (voir on_error) : indispensable pour diagnostiquer sans les logs.
+    app.add_error_handler(on_error)
     return app
 
 
