@@ -137,8 +137,6 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 
 SEND_DELAY_SECONDS = 0.35       # petit délai entre l'envoi de chaque question pour éviter les limites Telegram
 
-TG_MESSAGE_MAX = 3900   # marge de sécurité sous la limite Telegram de 4096 caractères par message
-
 BTN_BACK = "⬅️ Retour"
 BTN_HOME = "🏠 Retour à l'accueil"
 BTN_EXAM = "📝 Examen HTML"
@@ -319,7 +317,8 @@ def is_valid_question(q: dict) -> bool:
 
 def build_question_message(idx: int, total: int, q: dict) -> str:
     """Construit le texte d'une question (question + options A/B/C... + bonne(s)
-    réponse(s) cachée(s) sous spoiler + explication éventuelle).
+    réponse(s) cachée(s) sous spoiler). Le champ « explanation » du JSON est
+    volontairement IGNORÉ : il ne doit jamais être affiché.
 
     Le spoiler liste TOUJOURS toutes les lettres de la question avec un
     repère ✅/❌ pour chacune, plutôt que de ne lister que les bonnes
@@ -335,14 +334,11 @@ def build_question_message(idx: int, total: int, q: dict) -> str:
         f"{LETTERS[i]}{'✅' if i in correct_ids else '❌'}"
         for i in range(len(q["options"]))
     )
-    text = (
+    return (
         f"[{idx + 1}/{total}] {html.escape(q['question'])}\n\n"
         f"{options_lines}\n\n"
         f"Réponse : <tg-spoiler>{marks}</tg-spoiler>"
     )
-    if q.get("explanation"):
-        text += f"\n💡 {html.escape(q['explanation'])}"
-    return text
 
 
 # ============ EXAMEN HTML AUTONOME (génération à la demande) ============
@@ -1524,6 +1520,10 @@ async def track_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user, chat = update.effective_user, update.effective_chat
     if not user or user.is_bot or not chat or chat.type != "private":
         return
+    # Ne pas enregistrer les mises à jour de membre (blocage/déblocage) : ce ne
+    # sont pas des interactions, et elles arrivent aussi quand on bloque le bot.
+    if update.effective_message is None and update.callback_query is None:
+        return
     now = time.strftime("%Y-%m-%d %H:%M")
     key = str(chat.id)
     rec = _users.get(key)
@@ -1839,16 +1839,71 @@ async def is_subscribed(bot, user_id: int) -> bool:
     return ok
 
 
+# ============ CHATS NON PRIVÉS (groupes, chaînes, messages directs) ============
+# Le bot est conçu pour un chat privé : Telegram y réserve les claviers
+# persistants (ReplyKeyboardMarkup). Les « messages directs » d'une chaîne
+# arrivent comme des messages d'un supergroupe (chat.is_direct_messages) ; y
+# répondre sans direct_messages_topic_id lève « Channel direct messages topic
+# must be specified ». On bloque donc tout chat non privé, en renvoyant au plus
+# une fois toutes les 6 h un message dans le bon topic pour expliquer où
+# utiliser le bot (le message est privé : il ne va qu'à cet utilisateur).
+
+_NON_PRIVATE_NOTICE_INTERVAL = 6 * 3600
+_non_private_notice: dict[int, float] = {}
+
+
+async def private_chats_only(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not chat or chat.type == "private":
+        return
+
+    message = update.effective_message
+    user = update.effective_user
+    topic = getattr(message, "direct_messages_topic", None) if message else None
+    now = time.monotonic()
+
+    if (
+        topic is not None
+        and user is not None
+        and not user.is_bot
+        and message.text
+        and now - _non_private_notice.get(user.id, -_NON_PRIVATE_NOTICE_INTERVAL)
+        >= _NON_PRIVATE_NOTICE_INTERVAL
+    ):
+        _non_private_notice[user.id] = now
+        username = context.bot.username
+        texte = (
+            "🤖 Ce bot fonctionne uniquement en message privé.\n\n"
+            + (
+                f"Ouvre @{username} et envoie /start."
+                if username else "Ouvre le bot et envoie /start."
+            )
+        )
+        try:
+            await context.bot.send_message(
+                chat.id, texte, direct_messages_topic_id=topic.topic_id,
+            )
+        except Exception as e:
+            logger.warning("Notice « chat non privé » non envoyée : %s", e)
+
+    raise ApplicationHandlerStop
+
+
 async def send_join_prompt(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
     rows = []
     url = _channel_url()
     if url:
         rows.append([InlineKeyboardButton("📢 Rejoindre la chaîne", url=url)])
     rows.append([InlineKeyboardButton("✅ J'ai rejoint la chaîne", callback_data=SUB_CHECK_CB)])
-    await call_with_retry(
-        lambda: context.bot.send_message(chat_id, JOIN_MESSAGE, reply_markup=InlineKeyboardMarkup(rows)),
-        label="send_message(invite abonnement)",
-    )
+    try:
+        await call_with_retry(
+            lambda: context.bot.send_message(chat_id, JOIN_MESSAGE, reply_markup=InlineKeyboardMarkup(rows)),
+            label="send_message(invite abonnement)",
+        )
+    except Forbidden:
+        # L'utilisateur a bloqué le bot (ou ne peut plus le recevoir) : rien à
+        # faire, et ce n'est pas une erreur du bot.
+        logger.info("Invitation d'abonnement non envoyée : %s a bloqué le bot.", chat_id)
 
 
 async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1860,6 +1915,11 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user or user.is_bot or not chat or chat.type != "private":
         return
     if user.id in ADMIN_USER_IDS:
+        return
+    # Les mises à jour « my_chat_member » (blocage/déblocage du bot, ajout à un
+    # groupe…) ne sont pas des messages : y répondre échoue avec Forbidden
+    # quand l'utilisateur vient justement de bloquer le bot.
+    if update.effective_message is None and update.callback_query is None:
         return
     query = update.callback_query
     if query and query.data == SUB_CHECK_CB:
@@ -2316,12 +2376,6 @@ async def send_all_questions(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
             continue
 
         text_q = build_question_message(idx, len(questions), q)
-        if len(text_q) > TG_MESSAGE_MAX:
-            # Message trop long pour Telegram (rare, en général à cause d'une
-            # longue explication) : on l'envoie sans l'explication.
-            q_sans_explication = dict(q)
-            q_sans_explication.pop("explanation", None)
-            text_q = build_question_message(idx, len(questions), q_sans_explication)
 
         report_token = register_question_context(
             chat_id, q, set(q["correct_option_ids"]),
@@ -2446,10 +2500,6 @@ async def handle_search_callback(update: Update, context: ContextTypes.DEFAULT_T
         await _answer_query(query)
         chat_id = query.message.chat_id
         text_q = build_question_message(idx, len(results), q)
-        if len(text_q) > TG_MESSAGE_MAX:
-            q_sans_explication = dict(q)
-            q_sans_explication.pop("explanation", None)
-            text_q = build_question_message(idx, len(results), q_sans_explication)
 
         token = register_question_context(
             chat_id, q, set(q["correct_option_ids"]),
@@ -2485,16 +2535,61 @@ async def periodic_question_context_cleanup(context: ContextTypes.DEFAULT_TYPE):
         _save_users()
 
 
+# Anti-spam des notifications d'erreur : les admins reçoivent un DM à chaque
+# exception non gérée. Une même erreur n'est signalée qu'une fois par heure,
+# et 10 notifications par heure au maximum (protection contre une tempête
+# d'erreurs, par exemple un utilisateur qui insiste sur un message cassé).
+_ERROR_NOTIFY_SAME_SECONDS = 3600
+_ERROR_NOTIFY_MAX_PER_HOUR = 10
+_error_notify_last: dict[str, float] = {}
+_error_notify_times: list[float] = []
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Envoie la traceback aux admins.
+    """Envoie la traceback aux admins, sans les répéter.
 
     Sur Render (ou tout hébergeur sans accès facile aux logs), une exception
     dans un handler ne laisse AUCUNE trace visible : l'utilisateur ne reçoit
     rien et Telegram ne signale rien (le webhook a bien répondu 200). Ce
-    handler transforme donc chaque erreur en message privé lisible.
+    handler transforme donc chaque erreur en message privé lisible — mais une
+    erreur identique n'est signalée qu'une fois par heure, pour ne pas noyer
+    les admins.
     """
     err = context.error
+
+    # Erreurs « côté utilisateur » : bot bloqué, bot retiré, chat introuvable.
+    # Ce n'est pas un bug du bot : on journalise sans alerter les admins.
+    if isinstance(err, Forbidden):
+        logger.warning(
+            "Forbidden ignoré (bot bloqué/retiré ou chat introuvable) : %s", err
+        )
+        return
+
     logger.error("Exception pendant le traitement d'un update", exc_info=err)
+
+    # Ce cas est déjà intercepté par private_chats_only (chat « messages
+    # directs » d'une chaîne). S'il passe malgré tout, inutile d'alerter.
+    if isinstance(err, BadRequest) and "direct messages topic" in str(err).lower():
+        return
+
+    now = time.monotonic()
+    _error_notify_times[:] = [t for t in _error_notify_times if now - t < 3600]
+    if len(_error_notify_times) >= _ERROR_NOTIFY_MAX_PER_HOUR:
+        logger.warning("Quota de notifications d'erreur atteint : message ignoré")
+        return
+
+    fingerprint = f"{type(err).__name__}:{str(err)[:160]}"
+    last = _error_notify_last.get(fingerprint)
+    if last is not None and now - last < _ERROR_NOTIFY_SAME_SECONDS:
+        return
+    _error_notify_last[fingerprint] = now
+    _error_notify_times.append(now)
+
+    # Nettoyage occasionnel du dictionnaire (une entrée par erreur distincte).
+    if len(_error_notify_last) > 200:
+        cutoff = now - _ERROR_NOTIFY_SAME_SECONDS
+        for key in [k for k, t in _error_notify_last.items() if t < cutoff]:
+            _error_notify_last.pop(key, None)
 
     details = "".join(
         traceback.format_exception(type(err), err, err.__traceback__)
@@ -2512,9 +2607,22 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         elif update.callback_query:
             origin += f"🔘 {update.callback_query.data}\n"
 
+    # Dernière ligne de NOTRE code dans la traceback : indispensable pour
+    # savoir d'où vient l'erreur, la fin de la traceback n'étant que PTB.
+    where = ""
+    if err is not None and err.__traceback__ is not None:
+        ours = [
+            frame for frame in traceback.extract_tb(err.__traceback__)
+            if os.path.basename(frame.filename) in ("bot.py", "render_app.py")
+        ]
+        if ours:
+            frame = ours[-1]
+            where = f"📍 {os.path.basename(frame.filename)}:{frame.lineno} — {frame.name}\n"
+
     text = (
         "⚠️ <b>Erreur dans le bot</b>\n\n"
         f"{html.escape(origin)}"
+        f"{html.escape(where)}"
         f"<pre>{html.escape(details)}</pre>"
     )
 
@@ -2550,10 +2658,12 @@ def build_application() -> Application:
     )
 
     # --- Groupes négatifs : s'exécutent AVANT les handlers normaux (groupe 0) ---
+    # -7 : ignore les groupes/chaînes/messages directs (bot réservé au privé)
     # -6 : enregistrement des utilisateurs (ne bloque jamais la suite)
     # -5 : vérification d'abonnement à la chaîne (bloque si non abonné)
     # -3 : réponse d'un utilisateur à un message de l'admin
     # -2 : saisie de l'admin (recherche / écriture à un utilisateur)
+    app.add_handler(TypeHandler(Update, private_chats_only), group=-7)
     app.add_handler(TypeHandler(Update, track_user), group=-6)
     app.add_handler(TypeHandler(Update, subscription_gate), group=-5)
     app.add_handler(
