@@ -4,61 +4,6 @@
     "Introduction à la psychiatrie": {
       "2026": [
         {
-          "question": "Dans les troubles à symptomatologie somatique on retrouve :",
-          "options": [
-            "Des mécanismes biologiques.",
-            "Des mécanismes cognitifs.",
-            "Des mécanismes émotionnels.",
-            "Des mécanismes sociaux.",
-            "Des mécanismes comportementaux."
-          ],
-          "correct_option_ids": [
-            0,
-            1,
-            2,
-            3,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "La prise en charge des troubles somatoformes comporte :",
-          "options": [
-            "Les antidépresseurs tricycliques.",
-            "Les antidépresseurs sérotoninergiques.",
-            "Les neuroleptiques.",
-            "Les anxiolytiques.",
-            "Les psychothérapies."
-          ],
-          "correct_option_ids": [
-            1,
-            3,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Les troubles à symptomatologie neurologique fonctionnelle :",
-          "options": [
-            "Suggèrent une affection neurologique ou une affection médicale générale.",
-            "Se manifestent par un ou plusieurs symptômes.",
-            "Peuvent comporter des convulsions.",
-            "Sont appelés les pseudo-neurologiques.",
-            "Nécessitent une psychothérapie."
-          ],
-          "correct_option_ids": [
-            0,
-            1,
-            2,
-            3,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
           "question": "L'hallucination est une perception :",
           "options": [
             "D'objet existant réel.",
@@ -127,48 +72,6 @@
             0,
             1,
             2
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Quel comportement est fréquemment observé chez les patients présentant le trouble à symptomatologie somatique ?",
-          "options": [
-            "Évitement des consultations médicales.",
-            "Consultation médicale répétée et inquiétude excessive.",
-            "Absence totale d'inquiétude.",
-            "Désintérêt pour la santé."
-          ],
-          "correct_option_ids": [
-            1
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Le trouble de conversion implique :",
-          "options": [
-            "Un mécanisme inconscient de type fonctionnel.",
-            "Un déficit neurologique expliqué par une pathologie organique.",
-            "Une production volontaire des symptômes.",
-            "Une absence de symptômes physiques."
-          ],
-          "correct_option_ids": [
-            0
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Dans l'hypochondrie, le symptôme principal est :",
-          "options": [
-            "La douleur chronique.",
-            "L'idée d'être atteint d'une maladie grave.",
-            "L'hystérie collective.",
-            "Une atteinte neurologique fonctionnelle."
-          ],
-          "correct_option_ids": [
-            1
           ],
           "explanation": "",
           "reviewed": false
@@ -7285,6 +7188,107 @@
             1,
             2
           ]
+        }
+      ]
+    },
+    "Troubles somatiformes": {
+      "2026": [
+        {
+          "question": "Dans les troubles à symptomatologie somatique on retrouve :",
+          "options": [
+            "Des mécanismes biologiques.",
+            "Des mécanismes cognitifs.",
+            "Des mécanismes émotionnels.",
+            "Des mécanismes sociaux.",
+            "Des mécanismes comportementaux."
+          ],
+          "correct_option_ids": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "La prise en charge des troubles somatoformes comporte :",
+          "options": [
+            "Les antidépresseurs tricycliques.",
+            "Les antidépresseurs sérotoninergiques.",
+            "Les neuroleptiques.",
+            "Les anxiolytiques.",
+            "Les psychothérapies."
+          ],
+          "correct_option_ids": [
+            1,
+            3,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Les troubles à symptomatologie neurologique fonctionnelle :",
+          "options": [
+            "Suggèrent une affection neurologique ou une affection médicale générale.",
+            "Se manifestent par un ou plusieurs symptômes.",
+            "Peuvent comporter des convulsions.",
+            "Sont appelés les pseudo-neurologiques.",
+            "Nécessitent une psychothérapie."
+          ],
+          "correct_option_ids": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Quel comportement est fréquemment observé chez les patients présentant le trouble à symptomatologie somatique ?",
+          "options": [
+            "Évitement des consultations médicales.",
+            "Consultation médicale répétée et inquiétude excessive.",
+            "Absence totale d'inquiétude.",
+            "Désintérêt pour la santé."
+          ],
+          "correct_option_ids": [
+            1
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Le trouble de conversion implique :",
+          "options": [
+            "Un mécanisme inconscient de type fonctionnel.",
+            "Un déficit neurologique expliqué par une pathologie organique.",
+            "Une production volontaire des symptômes.",
+            "Une absence de symptômes physiques."
+          ],
+          "correct_option_ids": [
+            0
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Dans l'hypochondrie, le symptôme principal est :",
+          "options": [
+            "La douleur chronique.",
+            "L'idée d'être atteint d'une maladie grave.",
+            "L'hystérie collective.",
+            "Une atteinte neurologique fonctionnelle."
+          ],
+          "correct_option_ids": [
+            1
+          ],
+          "explanation": "",
+          "reviewed": false
         }
       ]
     }
