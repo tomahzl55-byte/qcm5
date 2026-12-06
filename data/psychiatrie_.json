@@ -620,109 +620,6 @@
       ]
     },
     "Adolescence et ses troubles": {
-      "2026": [
-        {
-          "question": "L'anorexie mentale de l'adolescente :",
-          "options": [
-            "Peut comporter un risque vital.",
-            "La restriction alimentaire est au centre du tableau clinique.",
-            "L'aménorrhée est pratiquement constante.",
-            "Peut survenir avant l'apparition des premières règles.",
-            "Est caractérisée par un amaigrissement important."
-          ],
-          "correct_option_ids": [
-            0,
-            1,
-            2,
-            3,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Dans l'évolution de l'anorexie mentale certaines complications sont classiques :",
-          "options": [
-            "Accès de boulimie.",
-            "Prise de toxique.",
-            "Décès par dénutrition.",
-            "Trouble délirant.",
-            "Dépression."
-          ],
-          "correct_option_ids": [
-            0,
-            2,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "La boulimie :",
-          "options": [
-            "S'accompagne d'angoisse.",
-            "Peut s'observer chez les sujets de poids normal.",
-            "Ne peut être réprimée par un effort volontaire.",
-            "Est déclenchée par une intense sensation de faim.",
-            "S'accompagne d'une culpabilité marquée."
-          ],
-          "correct_option_ids": [
-            0,
-            1,
-            2,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Dans sa définition la boulimie comporte :",
-          "options": [
-            "Une prise alimentaire impérieuse.",
-            "Une hyperactivité classiquement décrite.",
-            "Survenue par accès.",
-            "Survenue exclusive chez l'obèse.",
-            "Correction exclusive par régime restrictif."
-          ],
-          "correct_option_ids": [
-            0,
-            2
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "L'anorexie mentale chez la femme comporte comme critères diagnostiques :",
-          "options": [
-            "Anémie.",
-            "Amaigrissement.",
-            "Tumeur hypothalamique.",
-            "Restriction alimentaire volontaire.",
-            "Aménorrhée."
-          ],
-          "correct_option_ids": [
-            1,
-            3,
-            4
-          ],
-          "explanation": "",
-          "reviewed": false
-        },
-        {
-          "question": "Parmi les propositions suivantes, une seule est fausse : l'anorexie mentale",
-          "options": [
-            "Peut conduire à la mort.",
-            "Peut toucher les garçons.",
-            "Se rencontre le plus souvent avant la puberté.",
-            "Des accès de boulimie sont habituels."
-          ],
-          "correct_option_ids": [
-            2
-          ],
-          "explanation": "",
-          "reviewed": false
-        }
-      ],
       "2024": [
         {
           "question": "Cochez la (les) réponse(s) juste(s): En psychologie, le terme de développement est :",
@@ -4156,7 +4053,7 @@
           "correct_option_ids": [
             0,
             1,
-            3
+            4
           ]
         }
       ]
@@ -7286,6 +7183,111 @@
           ],
           "correct_option_ids": [
             1
+          ],
+          "explanation": "",
+          "reviewed": false
+        }
+      ]
+    },
+    "Troubles du comportement alimentaire": {
+      "2026": [
+        {
+          "question": "L'anorexie mentale de l'adolescente :",
+          "options": [
+            "Peut comporter un risque vital.",
+            "La restriction alimentaire est au centre du tableau clinique.",
+            "L'aménorrhée est pratiquement constante.",
+            "Peut survenir avant l'apparition des premières règles.",
+            "Est caractérisée par un amaigrissement important."
+          ],
+          "correct_option_ids": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Dans l'évolution de l'anorexie mentale certaines complications sont classiques :",
+          "options": [
+            "Accès de boulimie.",
+            "Prise de toxique.",
+            "Décès par dénutrition.",
+            "Trouble délirant.",
+            "Dépression."
+          ],
+          "correct_option_ids": [
+            0,
+            2,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "La boulimie :",
+          "options": [
+            "S'accompagne d'angoisse.",
+            "Peut s'observer chez les sujets de poids normal.",
+            "Ne peut être réprimée par un effort volontaire.",
+            "Est déclenchée par une intense sensation de faim.",
+            "S'accompagne d'une culpabilité marquée."
+          ],
+          "correct_option_ids": [
+            0,
+            1,
+            2,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Dans sa définition la boulimie comporte :",
+          "options": [
+            "Une prise alimentaire impérieuse.",
+            "Une hyperactivité classiquement décrite.",
+            "Survenue par accès.",
+            "Survenue exclusive chez l'obèse.",
+            "Correction exclusive par régime restrictif."
+          ],
+          "correct_option_ids": [
+            0,
+            2
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "L'anorexie mentale chez la femme comporte comme critères diagnostiques :",
+          "options": [
+            "Anémie.",
+            "Amaigrissement.",
+            "Tumeur hypothalamique.",
+            "Restriction alimentaire volontaire.",
+            "Aménorrhée."
+          ],
+          "correct_option_ids": [
+            1,
+            3,
+            4
+          ],
+          "explanation": "",
+          "reviewed": false
+        },
+        {
+          "question": "Parmi les propositions suivantes, une seule est fausse : l'anorexie mentale",
+          "options": [
+            "Peut conduire à la mort.",
+            "Peut toucher les garçons.",
+            "Se rencontre le plus souvent avant la puberté.",
+            "Des accès de boulimie sont habituels."
+          ],
+          "correct_option_ids": [
+            2
           ],
           "explanation": "",
           "reviewed": false
