@@ -8719,7 +8719,9 @@
               "Le taux de PSA n'est pas modifié après un toucher rectal."
             ],
             "correct_option_ids": [
-              0
+              0,
+              1,
+              4
             ],
             "explanation": "",
             "reviewed": false
