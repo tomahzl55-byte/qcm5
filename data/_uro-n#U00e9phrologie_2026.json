@@ -9662,7 +9662,8 @@
               "Le stade 2 de la classification de Collapinto Mac Callum correspond à une extravasation du produit de contraste au-dessous de l'AMP."
             ],
             "correct_option_ids": [
-              0
+              0,
+              1
             ],
             "explanation": "",
             "reviewed": false
