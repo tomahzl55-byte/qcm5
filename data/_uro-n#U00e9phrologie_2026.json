@@ -9727,7 +9727,9 @@
               "La classification suivie pour stadifier la lésion urétrale est la classification TNM."
             ],
             "correct_option_ids": [
-              0
+              0,
+              2,
+              3
             ],
             "explanation": "",
             "reviewed": false
